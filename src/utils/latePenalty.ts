@@ -92,6 +92,7 @@ export const countAbsentWorkDays = (input: {
   startDate: string;
   endDate: string;
   exemptDates: Iterable<string>;
+  specialDayDates?: Iterable<string>;
 }): number => {
   const start = Date.parse(`${input.startDate}T00:00:00Z`);
   const end = Date.parse(`${input.endDate}T00:00:00Z`);
@@ -105,11 +106,15 @@ export const countAbsentWorkDays = (input: {
   const exempt = input.exemptDates instanceof Set
     ? input.exemptDates
     : new Set(Array.from(input.exemptDates || []));
+  const specialDays = input.specialDayDates instanceof Set
+    ? input.specialDayDates
+    : new Set(Array.from(input.specialDayDates || []));
 
   let count = 0;
   for (let timestamp = start; timestamp <= end && count < 2000; timestamp += 86_400_000) {
     const date = new Date(timestamp).toISOString().slice(0, 10);
     if (!allowedDays.has(new Date(timestamp).getUTCDay())) continue;
+    if (specialDays.has(date)) continue;
     if (exempt.has(date)) continue;
     count++;
   }
@@ -122,6 +127,7 @@ export const computeAbsentPenalty = (input: {
   today: string;
   joinedDate?: string | null;
   attendedOrLeaveDates: Iterable<string>;
+  specialDayDates?: Iterable<string>;
 }): { absentDays: number; absentPenaltyPoints: number } => {
   const today = normalizeDateOnly(input.today);
   const joinedDate = normalizeDateOnly(input.joinedDate);
@@ -135,6 +141,7 @@ export const computeAbsentPenalty = (input: {
     startDate,
     endDate: today,
     exemptDates: input.attendedOrLeaveDates,
+    specialDayDates: input.specialDayDates,
   });
   const rate = normalizeAbsentPointPenaltyPerDay(input.absentPointPenaltyPerDay);
   return { absentDays, absentPenaltyPoints: absentDays * rate };

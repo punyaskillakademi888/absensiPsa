@@ -19,7 +19,11 @@ import {
   Moon,
   Monitor,
   Check,
-  Gift
+  Gift,
+  CalendarDays,
+  Layers,
+  ChevronRight,
+  Award
 } from 'lucide-react';
 import { getTodayDateString } from '../utils/dateUtils';
 import { getMentorKejuruanIds } from '../utils/mentorKejuruan';
@@ -122,39 +126,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = () => {
     if (currentUser.role === 'admin') {
       return [
+        { id: 'profil', label: 'Profil Saya', icon: UserRound },
+        { id: 'dashboard', label: 'Dashboard Utama', icon: LayoutDashboard },
         { id: 'verifikasi-mentor', label: 'Verifikasi Mentor', icon: CheckCircle2, badge: pendingMentorVerifications },
         { id: 'laporan-harian', label: 'Laporan Harian', icon: BookOpen, badge: pendingDailyReportsCount },
         { id: 'laporan-mentor', label: 'Laporan Mentor', icon: ClipboardList },
-        { id: 'hall-of-fame', label: 'Hall of Fame Mentor', icon: Trophy },
-        { id: 'reward-store', label: 'Reward Store', icon: Gift },
+        { id: 'jadwal', label: 'Jadwal Kegiatan', icon: CalendarDays },
+        { id: 'misi', label: 'Misi & Tugas', icon: Target, badge: pendingMissionsCount },
+        { id: 'hall-of-fame', label: 'Hall of Fame', icon: Trophy },
+        { id: 'reward-store', label: 'Katalog Reward', icon: Gift },
+        { id: 'sertifikat', label: 'Sertifikat & Portofolio', icon: Award },
         { id: 'rekap', label: 'Rekapitulasi Presensi', icon: FileSpreadsheet },
         { id: 'peserta', label: 'Peserta & Kejuruan', icon: Users },
+        { id: 'batch', label: 'Kelola Batch', icon: Layers },
         { id: 'izin', label: 'Izin & Sakit', icon: FileText, badge: pendingLeavesCount },
-        { id: 'pengaturan', label: 'Pengaturan Sistem', icon: Sliders },
-        { id: 'profil', label: 'Profil Saya', icon: UserRound }
+        { id: 'pengaturan', label: 'Pengaturan Sistem', icon: Sliders }
       ];
     } else if (currentUser.role === 'mentor') {
       return [
+        { id: 'profil', label: 'Profil Saya', icon: UserRound },
         { id: 'presensi', label: 'Verifikasi Peserta', icon: CalendarCheck, badge: pendingTraineeVerifications },
         { id: 'laporan-harian', label: 'Laporan Harian', icon: BookOpen, badge: pendingDailyReportsCount },
         { id: 'laporan-mentor', label: 'Laporan Mentor', icon: ClipboardList },
+        { id: 'jadwal', label: 'Jadwal Kegiatan', icon: CalendarDays },
         { id: 'misi', label: 'Misi Kejuruan', icon: Target, badge: pendingMissionsCount },
-        { id: 'hall-of-fame', label: 'Hall of Fame Peserta', icon: Trophy },
-        { id: 'reward-store', label: 'Reward Store', icon: Gift },
+        { id: 'hall-of-fame', label: 'Hall of Fame', icon: Trophy },
+        { id: 'reward-store', label: 'Katalog Reward', icon: Gift },
+        { id: 'sertifikat', label: 'Sertifikat & Portofolio', icon: Award },
         { id: 'rekap', label: 'Rekap Bulanan', icon: FileSpreadsheet },
-        { id: 'izin', label: 'Verifikasi Izin', icon: FileText, badge: pendingLeavesCount },
-        { id: 'profil', label: 'Profil Saya', icon: UserRound }
+        { id: 'izin', label: 'Verifikasi Izin', icon: FileText, badge: pendingLeavesCount }
       ];
     } else {
       return [
+        { id: 'profil', label: 'Profil Saya', icon: UserRound },
         { id: 'dashboard', label: 'Dashboard Presensi', icon: LayoutDashboard },
+        { id: 'jadwal', label: 'Jadwal Kegiatan', icon: CalendarDays },
         { id: 'laporan-harian', label: 'Laporan Harian', icon: BookOpen },
         { id: 'misi', label: 'Misi Kejuruan', icon: Target },
         { id: 'hall-of-fame', label: 'Hall of Fame', icon: Trophy },
-        { id: 'reward-store', label: 'Tukar Poin', icon: Gift },
-        { id: 'rekap', label: 'Rekap Kehadiran', icon: FileSpreadsheet },
-        { id: 'izin', label: 'Pengajuan Izin', icon: FileText },
-        { id: 'profil', label: 'Profil Saya', icon: UserRound }
+        { id: 'reward-store', label: 'Katalog Reward', icon: Gift },
+        { id: 'sertifikat', label: 'Sertifikat & Portofolio', icon: Award },
+        { id: 'izin', label: 'Pengajuan Izin', icon: FileText }
       ];
     }
   };
@@ -173,7 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() =>
             handleNavClick(
               currentUser.role === 'admin'
-                ? 'verifikasi-mentor'
+                ? 'dashboard'
                 : currentUser.role === 'mentor'
                 ? 'presensi'
                 : 'dashboard'
@@ -243,8 +255,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="sidebar-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto">
-      {/* User Section / Card */}
-      <section className="mt-2 rounded-2xl border border-white/10 bg-white/[.07] p-3.5">
+      {/* User Section / Card — klik nama untuk membuka profil */}
+      <button
+        type="button"
+        onClick={() => handleNavClick('profil')}
+        aria-label="Buka profil saya"
+        title="Buka profil saya"
+        className={`mt-2 w-full cursor-pointer rounded-2xl border p-3.5 text-left transition ${
+          activeTab === 'profil'
+            ? 'border-[#A9C7DE]/60 bg-white/[.12]'
+            : 'border-white/10 bg-white/[.07] hover:bg-white/[.11]'
+        }`}
+      >
         <div className="flex items-center gap-3">
           {currentUser.avatar ? (
             <img
@@ -263,24 +285,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {currentUser.kejuruanName || (currentUser.role === 'admin' ? 'Pusat Pelatihan' : 'Kejuruan Vokasi')}
             </p>
           </div>
+          <ChevronRight className="h-4 w-4 shrink-0 text-white/45" />
         </div>
 
-        <div className="mt-3 flex flex-col items-start gap-1.5 border-t border-white/10 pt-3">
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
           <span className="text-[9px] font-bold tracking-[.13em] text-[#A9C7DE]">PERAN AKTIF</span>
           <span className="inline-flex whitespace-nowrap rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-white">
             {roleLabel}
           </span>
         </div>
-
-      </section>
+      </button>
 
       {/* Navigation Menu */}
       <nav className="mt-5 space-y-1.5 flex-1" aria-label="Menu dashboard">
         {navItems().map(item => {
           const isActive =
             activeTab === item.id ||
-            (currentUser.role === 'mentor' && item.id === 'presensi' && activeTab === 'dashboard') ||
-            (currentUser.role === 'admin' && item.id === 'verifikasi-mentor' && activeTab === 'dashboard');
+            (currentUser.role === 'mentor' && item.id === 'presensi' && activeTab === 'dashboard');
           const Icon = item.icon;
 
           return (

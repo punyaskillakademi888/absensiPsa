@@ -9,6 +9,8 @@ import {
   normalizeAbsentPointPenaltyPerDay,
   todayWib,
 } from './latePenalty.js';
+import { kejuruanShortCode } from './kejuruanCodes.js';
+import { recalcAbsenNumbers } from './absenNumber.js';
 
 export const rewardsRouter = Router();
 
@@ -56,6 +58,119 @@ const mapRedemption = (row: any) => ({
   notes: row.notes || '',
 });
 
+const CERTIFICATE_MAX_BYTES = 2.5 * 1024 * 1024;
+const CERTIFICATE_MIME_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'application/pdf': 'pdf',
+};
+const CERTIFICATE_FILE_PREFIX = '/api/rewards/certificates/';
+const CERTIFICATE_LEMBAGA_CODE = 'PSA';
+const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+const CERTIFICATE_TYPE_BY_ROLE: Record<string, string> = {
+  trainee: 'OJT',
+  mentor: 'MTR',
+  admin: 'INS',
+};
+
+interface CertificateRecipient {
+  id: string;
+  name: string;
+  nim: string;
+  role: string;
+  batchCode: string;
+  noAbsen: string;
+  shortCode: string;
+}
+
+const loadCertificateRecipient = async (userId: string): Promise<CertificateRecipient | null> => {
+  const [rows] = await getPool().query<any[]>(
+    `SELECT u.id, u.name, u.nim, u.role, u.no_absen,
+            COALESCE(be.kejuruan_name, u.kejuruan_name, k.name) AS kejuruan_name,
+            k.code AS kejuruan_code,
+            b.code AS batch_code
+     FROM users u
+     LEFT JOIN batch_enrollments be ON be.id = (
+       SELECT be2.id FROM batch_enrollments be2
+       WHERE be2.user_id = u.id
+       ORDER BY be2.start_date DESC, be2.created_at DESC, be2.id DESC
+       LIMIT 1
+     )
+     LEFT JOIN batches b ON b.id = be.batch_id
+     LEFT JOIN kejuruan k ON k.id = COALESCE(be.kejuruan_id, u.kejuruan_id)
+     WHERE u.id = ? LIMIT 1`,
+    [userId]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    name: String(row.name || ''),
+    nim: String(row.nim || ''),
+    role: String(row.role || 'trainee'),
+    batchCode: String(row.batch_code || '').trim().toUpperCase(),
+    noAbsen: String(row.no_absen || '').trim(),
+    shortCode: kejuruanShortCode(String(row.kejuruan_name || ''), String(row.kejuruan_code || '')),
+  };
+};
+
+/**
+ * Format nomor sertifikat: {batch}-{noAbsen}/{OJT|MTR|INS}/{kodeJurusan}/PSA/{ROMAWI}/{Tahun}
+ * Contoh: B03-007/OJT/WEB/PSA/XII/2026
+ */
+const formatCertificateNumber = (recipient: CertificateRecipient, issuedDate: string) => {
+  const [yearText, monthText] = issuedDate.split('-');
+  const monthIndex = Number(monthText) - 1;
+  const romanMonth = ROMAN_MONTHS[monthIndex] || monthText;
+  const batchCode = recipient.batchCode || 'B00';
+  const noAbsen = recipient.noAbsen || '000';
+  const certificateType = CERTIFICATE_TYPE_BY_ROLE[recipient.role] || 'OJT';
+  return `${batchCode}-${noAbsen}/${certificateType}/${recipient.shortCode}/${CERTIFICATE_LEMBAGA_CODE}/${romanMonth}/${yearText}`;
+};
+
+/** Membuat nomor sertifikat yang belum dipakai untuk penerima tersebut. */
+const generateCertificateNumber = async (issuedDate: string, userId: string) => {
+  let recipient = await loadCertificateRecipient(userId);
+  if (!recipient) throw new Error('Penerima sertifikat tidak ditemukan.');
+  if (!recipient.noAbsen) {
+    await recalcAbsenNumbers();
+    recipient = await loadCertificateRecipient(userId);
+    if (!recipient) throw new Error('Penerima sertifikat tidak ditemukan.');
+  }
+  const base = formatCertificateNumber(recipient, issuedDate);
+  for (let attempt = 1; attempt <= 100; attempt++) {
+    const candidate = attempt === 1 ? base : `${base}-${attempt}`;
+    const [rows] = await getPool().query<any[]>(
+      'SELECT id FROM internship_certificates WHERE certificate_number = ? LIMIT 1',
+      [candidate]
+    );
+    if (!rows.length) return candidate;
+  }
+  return base;
+};
+
+const mapCertificate = (row: any) => ({
+  id: String(row.id),
+  traineeId: String(row.trainee_id),
+  traineeName: String(row.trainee_name),
+  traineeNim: String(row.trainee_nim || ''),
+  title: String(row.title),
+  description: String(row.description || ''),
+  certificateNumber: String(row.certificate_number || ''),
+  portfolioUrl: String(row.portfolio_url || ''),
+  issuedDate: row.issued_date instanceof Date
+    ? row.issued_date.toISOString().slice(0, 10)
+    : String(row.issued_date || '').slice(0, 10),
+  fileName: String(row.file_name || ''),
+  mimeType: String(row.mime_type || ''),
+  fileSize: Number(row.file_size || 0),
+  fileUrl: `${CERTIFICATE_FILE_PREFIX}${row.id}/file`,
+  issuedBy: String(row.issued_by || ''),
+  issuedByName: String(row.issued_by_name || ''),
+  createdAt: formatDate(row.created_at),
+});
+
 async function getSpendableBalance(connection: PoolConnection, traineeId: string) {
   const [userRows] = await connection.query<any[]>(
     `SELECT id, joined_date FROM users
@@ -76,11 +191,12 @@ async function getSpendableBalance(connection: PoolConnection, traineeId: string
     `SELECT COALESCE(SUM(late_penalty_points), 0) AS points
      FROM attendance_records
      WHERE user_id = ? AND late_penalty_points > 0
-       AND check_out_time IS NOT NULL AND verification_status <> 'verified'`,
+       AND check_out_time IS NOT NULL
+       AND (verification_status <> 'verified' OR verified_by LIKE 'Sistem%')`,
     [traineeId]
   );
   const [settingsRows] = await connection.query<any[]>(
-    'SELECT work_days, absent_point_penalty_per_day FROM attendance_settings ORDER BY updated_at DESC LIMIT 1'
+    'SELECT work_days, absent_point_penalty_per_day, special_days FROM attendance_settings ORDER BY updated_at DESC LIMIT 1'
   );
   const setting = settingsRows[0];
   let workDays = [1, 2, 3, 4, 5];
@@ -92,6 +208,17 @@ async function getSpendableBalance(connection: PoolConnection, traineeId: string
     }
   } catch (error) {
     throw new Error(`Pengaturan hari kerja tidak valid: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  let specialDayDates: string[] = [];
+  try {
+    const parsedSpecialDays = typeof setting?.special_days === 'string' ? JSON.parse(setting.special_days) : setting?.special_days;
+    if (Array.isArray(parsedSpecialDays)) {
+      specialDayDates = parsedSpecialDays
+        .map((day: any) => String(day?.date || '').slice(0, 10))
+        .filter((date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date));
+    }
+  } catch {
+    specialDayDates = [];
   }
 
   const today = todayWib();
@@ -123,6 +250,7 @@ async function getSpendableBalance(connection: PoolConnection, traineeId: string
     today,
     joinedDate: user.joined_date ? asDate(user.joined_date) : null,
     attendedOrLeaveDates: exemptDates,
+    specialDayDates,
   });
 
   const [spentRows] = await connection.query<any[]>(
@@ -140,6 +268,7 @@ async function getSpendableBalance(connection: PoolConnection, traineeId: string
     earnedPoints,
     latePenaltyPoints,
     absentPenaltyPoints,
+    absentDays: absent.absentDays,
     pointsSpent,
     netBalance,
     availablePoints: Math.max(0, netBalance),
@@ -192,6 +321,199 @@ rewardsRouter.get('/redemptions', async (req: AuthenticatedRequest, res: Respons
   } catch (error) {
     console.error('[Rewards] Gagal memuat riwayat:', error);
     return res.status(500).json({ success: false, message: 'Gagal memuat riwayat penukaran.' });
+  }
+});
+
+rewardsRouter.get('/certificates', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const isTrainee = req.user?.role === 'trainee';
+    const [rows] = await getPool().query<any[]>(
+      `SELECT id, trainee_id, trainee_name, trainee_nim, title, description, certificate_number, portfolio_url,
+              issued_date, file_name, mime_type, file_size, issued_by, issued_by_name, created_at
+       FROM internship_certificates
+       ${isTrainee ? 'WHERE trainee_id = ?' : ''}
+       ORDER BY issued_date DESC, created_at DESC LIMIT 500`,
+      isTrainee ? [req.user!.id] : []
+    );
+    return res.json({ success: true, certificates: rows.map(mapCertificate) });
+  } catch (error) {
+    console.error('[Rewards] Gagal memuat sertifikat:', error);
+    return res.status(500).json({ success: false, message: 'Gagal memuat sertifikat.' });
+  }
+});
+
+rewardsRouter.get('/certificates/next-number', async (req: AuthenticatedRequest, res: Response) => {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ success: false, message: 'Hanya admin yang dapat membaca nomor sertifikat.' });
+  }
+  const issuedDate = String(req.query.issuedDate || '').trim();
+  const userId = String(req.query.userId || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(issuedDate) || Number.isNaN(Date.parse(`${issuedDate}T00:00:00Z`))) {
+    return res.status(400).json({ success: false, message: 'Tanggal terbit tidak valid.' });
+  }
+  if (!userId) {
+    return res.status(400).json({ success: false, message: 'Penerima sertifikat belum dipilih.' });
+  }
+  try {
+    return res.json({ success: true, certificateNumber: await generateCertificateNumber(issuedDate, userId) });
+  } catch (error: any) {
+    if (error?.message === 'Penerima sertifikat tidak ditemukan.') {
+      return res.status(404).json({ success: false, message: error.message });
+    }
+    console.error('[Rewards] Gagal membuat nomor sertifikat:', error);
+    return res.status(500).json({ success: false, message: 'Gagal membuat nomor sertifikat.' });
+  }
+});
+
+rewardsRouter.get('/certificates/:id/file', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const [rows] = await getPool().query<any[]>(
+      'SELECT trainee_id, file_name, mime_type, file_data FROM internship_certificates WHERE id = ? LIMIT 1',
+      [req.params.id]
+    );
+    const row = rows[0];
+    if (!row) {
+      return res.status(404).json({ success: false, message: 'Sertifikat tidak ditemukan.' });
+    }
+    if (req.user?.role === 'trainee' && String(row.trainee_id) !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Anda tidak memiliki akses ke sertifikat ini.' });
+    }
+    const fileBuffer = Buffer.isBuffer(row.file_data) ? row.file_data : Buffer.from(row.file_data || '');
+    const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+    res.setHeader('Content-Type', String(row.mime_type || 'application/octet-stream'));
+    res.setHeader('Content-Length', String(fileBuffer.length));
+    res.setHeader('Content-Disposition', `${disposition}; filename*=UTF-8''${encodeURIComponent(String(row.file_name || 'sertifikat'))}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    return res.send(fileBuffer);
+  } catch (error) {
+    console.error('[Rewards] Gagal memuat berkas sertifikat:', error);
+    return res.status(500).json({ success: false, message: 'Gagal memuat berkas sertifikat.' });
+  }
+});
+
+rewardsRouter.post('/certificates', async (req: AuthenticatedRequest, res: Response) => {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ success: false, message: 'Hanya admin yang dapat menerbitkan sertifikat.' });
+  }
+  const traineeId = String(req.body?.traineeId || '').trim();
+  const title = String(req.body?.title || '').trim();
+  const description = String(req.body?.description || '').trim();
+  const certificateNumber = String(req.body?.certificateNumber || '').trim();
+  const portfolioUrl = String(req.body?.portfolioUrl || '').trim();
+  const issuedDate = String(req.body?.issuedDate || '').trim();
+  const mimeType = String(req.body?.mimeType || '').trim().toLowerCase();
+  const fileName = String(req.body?.fileName || '').trim();
+  const dataBase64 = String(req.body?.dataBase64 || '').trim();
+
+  const extension = CERTIFICATE_MIME_EXT[mimeType];
+  if (!extension) {
+    return res.status(400).json({ success: false, message: 'Berkas sertifikat harus JPG, PNG, WEBP, atau PDF.' });
+  }
+  if (!traineeId || !title || title.length > 150 || description.length > 5_000 ||
+      certificateNumber.length > 100 || portfolioUrl.length > 2048 || !isValidImageUrl(portfolioUrl) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(issuedDate) ||
+      Number.isNaN(Date.parse(`${issuedDate}T00:00:00Z`))) {
+    return res.status(400).json({ success: false, message: 'Data sertifikat tidak valid.' });
+  }
+  if (!dataBase64) {
+    return res.status(400).json({ success: false, message: 'Berkas sertifikat tidak ditemukan.' });
+  }
+  const base64Body = dataBase64.includes(',') ? dataBase64.slice(dataBase64.indexOf(',') + 1) : dataBase64;
+  const fileBuffer = Buffer.from(base64Body, 'base64');
+  if (!fileBuffer.length) {
+    return res.status(400).json({ success: false, message: 'Berkas sertifikat kosong atau tidak valid.' });
+  }
+  if (fileBuffer.length > CERTIFICATE_MAX_BYTES) {
+    return res.status(413).json({ success: false, message: 'Ukuran berkas sertifikat maksimal 2,5 MB.' });
+  }
+
+  try {
+    const [userRows] = await getPool().query<any[]>(
+      `SELECT id, name, nim, role FROM users WHERE id = ? LIMIT 1`,
+      [traineeId]
+    );
+    const trainee = userRows[0];
+    if (!trainee) {
+      return res.status(404).json({ success: false, message: 'Penerima sertifikat tidak ditemukan.' });
+    }
+
+    const id = randomUUID();
+    // Nomor sertifikat dibuat otomatis (B03-007/OJT/WEB/PSA/XII/2026) bila tidak diisi manual.
+    const finalCertificateNumber = certificateNumber || await generateCertificateNumber(issuedDate, traineeId);
+    const fallbackName = `sertifikat.${extension}`;
+    const safeName = String(fileName || fallbackName)
+      .replace(/[^\w.\-() ]+/g, '_')
+      .trim()
+      .slice(0, 200) || fallbackName;
+
+    await getPool().query(
+      `INSERT INTO internship_certificates
+       (id, trainee_id, trainee_name, trainee_nim, title, description, certificate_number, portfolio_url, issued_date,
+        file_name, mime_type, file_size, file_data, issued_by, issued_by_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        trainee.id,
+        trainee.name,
+        trainee.nim,
+        title,
+        description,
+        finalCertificateNumber || null,
+        portfolioUrl || null,
+        issuedDate,
+        safeName,
+        mimeType,
+        fileBuffer.length,
+        fileBuffer,
+        req.user.id,
+        req.user.name,
+      ]
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: 'Sertifikat berhasil diterbitkan dan langsung tersedia di akun penerima.',
+      certificate: mapCertificate({
+        id,
+        trainee_id: trainee.id,
+        trainee_name: trainee.name,
+        trainee_nim: trainee.nim,
+        title,
+        description,
+        certificate_number: finalCertificateNumber,
+        portfolio_url: portfolioUrl,
+        issued_date: issuedDate,
+        file_name: safeName,
+        mime_type: mimeType,
+        file_size: fileBuffer.length,
+        issued_by: req.user.id,
+        issued_by_name: req.user.name,
+        created_at: new Date(),
+      }),
+    });
+  } catch (error) {
+    console.error('[Rewards] Gagal menerbitkan sertifikat:', error);
+    return res.status(500).json({ success: false, message: 'Gagal menerbitkan sertifikat.' });
+  }
+});
+
+rewardsRouter.delete('/certificates/:id', async (req: AuthenticatedRequest, res: Response) => {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ success: false, message: 'Hanya admin yang dapat menghapus sertifikat.' });
+  }
+  try {
+    const [result]: any = await getPool().query(
+      'DELETE FROM internship_certificates WHERE id = ?',
+      [req.params.id]
+    );
+    if (!result.affectedRows) {
+      return res.status(404).json({ success: false, message: 'Sertifikat tidak ditemukan.' });
+    }
+    return res.json({ success: true, message: 'Sertifikat berhasil dihapus.' });
+  } catch (error) {
+    console.error('[Rewards] Gagal menghapus sertifikat:', error);
+    return res.status(500).json({ success: false, message: 'Gagal menghapus sertifikat.' });
   }
 });
 

@@ -12,6 +12,8 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Link2,
+  Check,
 } from 'lucide-react';
 import { INDONESIAN_MONTHS, getTodayDateString } from '../../utils/dateUtils';
 import { computeMonthlyRecapData, exportToExcel, exportToPDF } from '../../utils/exportUtils';
@@ -19,6 +21,7 @@ import { getMentorKejuruanIds } from '../../utils/mentorKejuruan';
 import { getKejuruanFilterOptions } from '../../utils/kejuruanCodes';
 import { User } from '../../types';
 import { DEFAULT_PAGE_SIZE, Pagination } from '../Pagination';
+import { TraineeProfileModal } from '../Trainee/TraineeProfileModal';
 
 /* ───────────────────────── Tipe & konstanta ───────────────────────── */
 
@@ -97,6 +100,7 @@ export const MonthlyRecapView: React.FC = () => {
     attendanceRecords,
     currentUser,
     dailyReports,
+    settings,
     setActiveTab,
     resetAttendanceRecords,
   } = useApp();
@@ -109,9 +113,16 @@ export const MonthlyRecapView: React.FC = () => {
 
   const today = getTodayDateString();
   const [currentYear, currentMonth] = today.split('-').map(Number);
+  const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
 
-  const [selectedYear, setSelectedYear] = useState<number>(currentYear);
-  const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
+  const [selectedYear, setSelectedYear] = useState<number>(() => {
+    const y = Number(urlParams.get('year'));
+    return Number.isFinite(y) && y >= 2020 && y <= 2100 ? y : currentYear;
+  });
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => {
+    const m = Number(urlParams.get('month'));
+    return Number.isFinite(m) && m >= 1 && m <= 12 ? m : currentMonth;
+  });
 
   const defaultKj = isTrainee
     ? currentUser.kejuruanId || 'all'
@@ -120,15 +131,17 @@ export const MonthlyRecapView: React.FC = () => {
     : isMentor && currentUser.kejuruanId
     ? currentUser.kejuruanId
     : 'all';
-  const [selectedKejuruanId, setSelectedKejuruanId] = useState<string>(defaultKj);
-  const [selectedBatchId, setSelectedBatchId] = useState('all');
-  const [selectedEnrollmentStatus, setSelectedEnrollmentStatus] = useState('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedKejuruanId, setSelectedKejuruanId] = useState<string>(() => urlParams.get('kejuruan') || defaultKj);
+  const [selectedBatchId, setSelectedBatchId] = useState(() => urlParams.get('batch') || 'all');
+  const [selectedEnrollmentStatus, setSelectedEnrollmentStatus] = useState(() => urlParams.get('enrollment') || 'all');
+  const [searchQuery, setSearchQuery] = useState<string>(() => urlParams.get('q') || '');
   const [filterPredicate] = useState<string>('all');
   const [isResettingAttendance, setIsResettingAttendance] = useState(false);
+  const [selectedTraineeProfile, setSelectedTraineeProfile] = useState<User | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   // Date detail dropdown selector (Default: 'summary', or specific day 1..31, or 'all-days')
-  const [selectedDayFilter, setSelectedDayFilter] = useState<string>('summary');
+  const [selectedDayFilter, setSelectedDayFilter] = useState<string>(() => urlParams.get('day') || 'summary');
 
   // Expanded row IDs for viewing chronological date breakdown
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>(() => {
@@ -170,6 +183,31 @@ export const MonthlyRecapView: React.FC = () => {
     }
   }, [isTrainee, currentUser.id, currentUser.kejuruanId]);
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.searchParams.set('tab', 'rekap');
+    if (selectedMonth !== currentMonth) url.searchParams.set('month', String(selectedMonth));
+    if (selectedYear !== currentYear) url.searchParams.set('year', String(selectedYear));
+    if (selectedKejuruanId !== 'all') url.searchParams.set('kejuruan', selectedKejuruanId);
+    if (selectedBatchId !== 'all') url.searchParams.set('batch', selectedBatchId);
+    if (selectedEnrollmentStatus !== 'all') url.searchParams.set('enrollment', selectedEnrollmentStatus);
+    if (searchQuery) url.searchParams.set('q', searchQuery);
+    if (selectedDayFilter !== 'summary') url.searchParams.set('day', selectedDayFilter);
+    window.history.replaceState(null, '', url.toString());
+  }, [selectedMonth, selectedYear, selectedKejuruanId, selectedBatchId, selectedEnrollmentStatus, searchQuery, selectedDayFilter, currentMonth, currentYear]);
+
+  const copyFilterLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      const ok = window.prompt('Salin tautan laporan ini:', window.location.href);
+      if (ok !== null) { setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000); }
+    }
+  };
+
   const recapData = useMemo(() => {
     return computeMonthlyRecapData({
       year: selectedYear,
@@ -178,6 +216,7 @@ export const MonthlyRecapView: React.FC = () => {
       kejuruanList,
       trainees,
       records: attendanceRecords,
+      specialDays: settings.specialDays || [],
     });
   }, [
     selectedYear,
@@ -188,6 +227,7 @@ export const MonthlyRecapView: React.FC = () => {
     kejuruanList,
     trainees,
     attendanceRecords,
+    settings.specialDays,
   ]);
 
   const filteredSummaries = useMemo(() => {
@@ -255,6 +295,14 @@ export const MonthlyRecapView: React.FC = () => {
     });
   }, [filteredSummaries, sort]);
 
+  // Daily reports keyed by trainee + date so expanded rows don't rescan the
+  // whole report list for every day chip.
+  const dailyReportByKey = useMemo(() => {
+    const map = new Map<string, (typeof dailyReports)[number]>();
+    dailyReports.forEach(report => map.set(`${report.traineeId}|${report.date}`, report));
+    return map;
+  }, [dailyReports]);
+
   const totalItems = sortedSummaries.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -292,14 +340,46 @@ export const MonthlyRecapView: React.FC = () => {
     }));
   };
 
-  const exportParams = {
-    year: selectedYear,
-    month: selectedMonth,
-    selectedKejuruanId: isTrainee ? currentUser.kejuruanId || 'all' : selectedKejuruanId,
-    kejuruanList,
-    trainees,
-    records: attendanceRecords,
-  };
+  // Export the rows currently shown in the table: same role/kejuruan scope as
+  // well as the active search, batch, status, and sort filters.
+  const canAttachAdminSignature = currentUser.role === 'admin';
+  const exportParams = useMemo(
+    () => ({
+      year: selectedYear,
+      month: selectedMonth,
+      selectedKejuruanId: isTrainee ? currentUser.kejuruanId || 'all' : selectedKejuruanId,
+      kejuruanList,
+      trainees: sortedSummaries.map(item => item.trainee),
+      records: attendanceRecords,
+      specialDays: settings.specialDays || [],
+      signerName: currentUser.name,
+      signerRole: isTrainee
+        ? 'Peserta'
+        : isMentor
+          ? 'Instruktur / Mentor Kejuruan'
+          : 'Administrator',
+      // Cap & tanda tangan hanya ditempel saat admin mengekspor, agar gambar
+      // milik admin tidak dipakai atas nama pengguna lain.
+      signatureUrl: canAttachAdminSignature ? settings.signatureUrl : '',
+      stampUrl: canAttachAdminSignature ? settings.stampUrl : '',
+    }),
+    [
+      selectedYear,
+      selectedMonth,
+      isTrainee,
+      isMentor,
+      currentUser.kejuruanId,
+      currentUser.name,
+      canAttachAdminSignature,
+      selectedKejuruanId,
+      kejuruanList,
+      sortedSummaries,
+      attendanceRecords,
+      settings.specialDays,
+      settings.signatureUrl,
+      settings.stampUrl,
+    ]
+  );
 
   const handleExportExcel = async () => {
     try {
@@ -345,7 +425,11 @@ export const MonthlyRecapView: React.FC = () => {
       case 'A':
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCF3F6] text-[#B84469]">Alpha</span>;
       case 'L':
-        return <span className="text-[10px] text-[#6F7F8D]">Libur</span>;
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">Libur</span>;
+      case 'CB':
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700">Cuti Bersama</span>;
+      case 'TK':
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700">Tanpa Kegiatan</span>;
       default:
         return <span className="text-[10px] text-[#A9C7DE]">-</span>;
     }
@@ -552,19 +636,30 @@ export const MonthlyRecapView: React.FC = () => {
           </div>
         </div>
 
-        {/* Search Input */}
-        {!isTrainee && (
-          <div className="relative w-full lg:w-64">
-            <Search className="w-3.5 h-3.5 text-[#6F7F8D] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Cari siswa atau NIM..."
-              className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] text-[#123B59] outline-none focus:border-[#4C83B5]"
-            />
-          </div>
-        )}
+        {/* Search Input + Copy Link */}
+        <div className="flex items-center gap-2 w-full lg:w-auto">
+          {!isTrainee && (
+            <div className="relative w-full lg:w-64">
+              <Search className="w-3.5 h-3.5 text-[#6F7F8D] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Cari siswa atau NIM..."
+                className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] text-[#123B59] outline-none focus:border-[#4C83B5]"
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => void copyFilterLink()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D6E3EE] bg-white px-3 py-2 text-xs font-semibold text-[#28618F] hover:bg-[#F4F8FB] transition cursor-pointer whitespace-nowrap shrink-0"
+            title="Salin tautan hasil filter"
+          >
+            {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+            {linkCopied ? 'Tautan tersalin' : 'Salin Link'}
+          </button>
+        </div>
       </div>
 
       {/* Tabel Statistik */}
@@ -621,8 +716,19 @@ export const MonthlyRecapView: React.FC = () => {
                               {startIndex + idx + 1}
                             </td>
                             <td className="py-3 px-3">
-                              <div className="font-bold text-[#123B59]">{item.trainee.name}</div>
-                              <div className="text-[10px] text-[#6F7F8D] font-mono">{item.trainee.nim}</div>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTraineeProfile(item.trainee)}
+                                className="text-left group cursor-pointer"
+                                title="Klik untuk melihat profil lengkap & semua data peserta"
+                              >
+                                <div className="font-bold text-[#123B59] group-hover:text-[#28618F] group-hover:underline">
+                                  {item.trainee.name}
+                                </div>
+                                <div className="text-[10px] text-[#6F7F8D] font-mono">
+                                  {item.trainee.nim} · <span className="text-[#4C83B5] font-sans font-semibold">Profil</span>
+                                </div>
+                              </button>
                             </td>
                             <td className="py-3 px-3 text-[#123B59] font-medium truncate max-w-[100px]">
                               {item.trainee.kejuruanName || '-'}
@@ -734,31 +840,16 @@ export const MonthlyRecapView: React.FC = () => {
                                   Rincian Tanggal {recapData.monthName} {selectedYear}
                                   {!isTrainee && ` (${item.trainee.name})`}:
                                 </span>
-                                <div className="flex items-center gap-3 text-[10px]">
-                                  <span className="flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-[#4C83B5] inline-block"></span>
-                                    Hadir (H)
-                                  </span>
-                                  <span className="flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
-                                    Telat (T)
-                                  </span>
-                                  <span className="flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-[#A9C7DE] inline-block"></span>
-                                    Izin (I)
-                                  </span>
-                                  <span className="flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-[#4C83B5] inline-block"></span>
-                                    Sakit (S)
-                                  </span>
-                                  <span className="flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-[#D95B83] inline-block"></span>
-                                    Alpha (A)
-                                  </span>
-                                  <span className="flex items-center gap-1 pl-2 border-l border-[#E4EAF0]">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
-                                    Ada Laporan
-                                  </span>
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px]">
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#4C83B5] inline-block"></span>Hadir (H)</span>
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>Telat (T)</span>
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#A9C7DE] inline-block"></span>Izin (I)</span>
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#7FB0D1] inline-block"></span>Sakit (S)</span>
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#D95B83] inline-block"></span>Alpha (A)</span>
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>Libur (L)</span>
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-600 inline-block"></span>Cuti Bersama (CB)</span>
+                                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-indigo-500 inline-block"></span>Tanpa Kegiatan (TK)</span>
+                                  <span className="flex items-center gap-1 pl-2 border-l border-[#E4EAF0]"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>Ada Laporan</span>
                                 </div>
                               </div>
 
@@ -768,9 +859,7 @@ export const MonthlyRecapView: React.FC = () => {
                                   const status = item.dailyStatus[day];
                                   const isSelectedDay = selectedDayNumber === day;
                                   const dateStr = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                                  const dayReport = dailyReports.find(
-                                    r => r.traineeId === item.trainee.id && r.date === dateStr
-                                  );
+                                  const dayReport = dailyReportByKey.get(`${item.trainee.id}|${dateStr}`);
 
                                   return (
                                     <div
@@ -792,10 +881,24 @@ export const MonthlyRecapView: React.FC = () => {
                                           : status === 'A'
                                           ? 'bg-[#FCF3F6] border-[#E3C4D0] text-[#B84469] font-bold'
                                           : status === 'L'
-                                          ? 'bg-[#F4F6F8] border-transparent text-[#6F7F8D]/40'
+                                          ? 'bg-slate-100 border-slate-200 text-slate-500 font-semibold'
+                                          : status === 'CB'
+                                          ? 'bg-amber-50 border-amber-200 text-amber-700 font-semibold'
+                                          : status === 'TK'
+                                          ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-semibold'
                                           : 'bg-white border-[#E4EAF0] text-[#6F7F8D]'
                                       }`}
-                                      title={`Tgl ${day}: ${status || 'Tidak ada catatan'}${
+                                      title={`Tgl ${day}: ${
+                                        status === 'H' ? 'Hadir'
+                                        : status === 'T' ? 'Terlambat'
+                                        : status === 'I' ? 'Izin'
+                                        : status === 'S' ? 'Sakit'
+                                        : status === 'A' ? 'Alpha'
+                                        : status === 'L' ? 'Libur'
+                                        : status === 'CB' ? 'Cuti Bersama'
+                                        : status === 'TK' ? 'Tanpa Kegiatan'
+                                        : 'Tidak ada catatan'
+                                      }${
                                         dayReport
                                           ? ` • Laporan Harian: ${
                                               dayReport.status === 'approved'
@@ -849,6 +952,11 @@ export const MonthlyRecapView: React.FC = () => {
           />
         )}
       </div>
+
+      <TraineeProfileModal
+        trainee={selectedTraineeProfile}
+        onClose={() => setSelectedTraineeProfile(null)}
+      />
     </div>
   );
 };

@@ -33,6 +33,13 @@ export const normalizeLatePointPenaltyPerMinute = (value: unknown): number => {
   return Math.min(Math.round(parsed), 500);
 };
 
+export const isLateCheckIn = (limitTime?: string | null, checkInTime?: string | null): boolean => {
+  const limitSeconds = toSeconds(limitTime);
+  const checkInSeconds = toSeconds(checkInTime);
+  if (limitSeconds == null || checkInSeconds == null) return false;
+  return checkInSeconds > limitSeconds;
+};
+
 /**
  * Peserta yang check-in setelah batas toleransi kehilangan poin Hall of Fame
  * sebanyak menit keterlambatan x tarif yang diatur admin (default 1 poin/menit).
@@ -81,6 +88,7 @@ export const countAbsentWorkDays = (input: {
   startDate: string;
   endDate: string;
   exemptDates: Iterable<string>;
+  specialDayDates?: Iterable<string>;
 }): number => {
   const start = Date.parse(`${input.startDate}T00:00:00Z`);
   const end = Date.parse(`${input.endDate}T00:00:00Z`);
@@ -94,11 +102,15 @@ export const countAbsentWorkDays = (input: {
   const exempt = input.exemptDates instanceof Set
     ? input.exemptDates
     : new Set(Array.from(input.exemptDates || []));
+  const specialDays = input.specialDayDates instanceof Set
+    ? input.specialDayDates
+    : new Set(Array.from(input.specialDayDates || []));
 
   let count = 0;
   for (let timestamp = start; timestamp <= end && count < 2000; timestamp += 86_400_000) {
     const date = new Date(timestamp).toISOString().slice(0, 10);
     if (!allowedDays.has(new Date(timestamp).getUTCDay())) continue;
+    if (specialDays.has(date)) continue;
     if (exempt.has(date)) continue;
     count++;
   }
@@ -111,6 +123,7 @@ export const computeAbsentPenalty = (input: {
   today: string;
   joinedDate?: string | null;
   attendedOrLeaveDates: Iterable<string>;
+  specialDayDates?: Iterable<string>;
 }): { absentDays: number; absentPenaltyPoints: number } => {
   const today = normalizeDateOnly(input.today);
   const joinedDate = normalizeDateOnly(input.joinedDate);
@@ -124,6 +137,7 @@ export const computeAbsentPenalty = (input: {
     startDate,
     endDate: today,
     exemptDates: input.attendedOrLeaveDates,
+    specialDayDates: input.specialDayDates,
   });
   const rate = normalizeAbsentPointPenaltyPerDay(input.absentPointPenaltyPerDay);
   return { absentDays, absentPenaltyPoints: absentDays * rate };

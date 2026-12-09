@@ -21,10 +21,13 @@ Wajib:
 Opsional:
 
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+- `FONNTE_TOKEN` — token API Fonnte untuk pengingat check-out via WhatsApp
 - `CLIENT_ORIGIN` hanya jika frontend dan API beda origin; beberapa origin dipisah koma
 - `VITE_API_URL` **harus kosong** jika frontend dan API satu domain Vercel. Jangan isi `http://localhost:...` di Production.
 
 Setelah mengubah env runtime, klik **Redeploy** (tanpa cache jika function masih 404).
+
+Vercel Cron memanggil `/api/cron/checkout-reminder` setiap pukul 10.00 UTC (17.00 WIB). Peserta aktif yang sudah check-in tetapi belum check-out pada hari itu menerima pengingat WhatsApp melalui Fonnte; pengingat hanya dikirim sekali per record presensi. Server Express yang berjalan terus juga menjalankan proses yang sama secara berkala setelah pukul 17.00 WIB jika `FONNTE_TOKEN` dikonfigurasi.
 
 Vercel Cron memanggil `/api/cron/auto-checkout` setiap pukul 12.00 UTC (19.00 WIB). Record hari itu yang sudah check-in tetapi belum check-out akan ditutup pada pukul 19.00 WIB. Server Express yang berjalan terus juga menjalankan proses yang sama secara berkala setelah pukul 19.00 WIB.
 

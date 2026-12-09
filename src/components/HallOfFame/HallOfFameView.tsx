@@ -4,6 +4,7 @@ import { PageHeader } from '../PageHeader';
 import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 import { User, MissionSubmission, TraineeHallOfFameEntry } from '../../types';
 import { api } from '../../services/api';
+import { TraineeProfileModal } from '../Trainee/TraineeProfileModal';
 import {
   Trophy,
   Crown,
@@ -13,8 +14,10 @@ import {
 interface TraineeRanking {
   user: Pick<User, 'id' | 'nim' | 'name' | 'avatar' | 'kejuruanId' | 'kejuruanName'>;
   totalPoints: number;
+  approvedPoints: number;
   latePenaltyPoints: number;
   absentPenaltyPoints: number;
+  absentDays: number;
   completedMissionsCount: number;
   approvedSubmissions: MissionSubmission[];
   rank: number;
@@ -26,10 +29,16 @@ interface TraineeRanking {
   };
 }
 
-export const HallOfFameView: React.FC = () => {
+interface HallOfFameViewProps {
+  embedded?: boolean;
+}
+
+export const HallOfFameView: React.FC<HallOfFameViewProps> = ({ embedded = false }) => {
   const { users, missionSubmissions, currentUser, getLatePenaltyPoints, getAbsentPenaltyPoints } = useApp();
 
   const [selectedTraineeDetail, setSelectedTraineeDetail] = useState<TraineeRanking | null>(null);
+  const [selectedTraineeProfile, setSelectedTraineeProfile] = useState<User | null>(null);
+  const isSupervisor = currentUser.role === 'admin' || currentUser.role === 'mentor';
   const [leaderboardTrainees, setLeaderboardTrainees] = useState<TraineeHallOfFameEntry[] | null>(null);
   const [leaderboardStatus, setLeaderboardStatus] = useState<'loading' | 'loaded' | 'error'>(
     currentUser.role === 'trainee' ? 'loading' : 'loaded'
@@ -79,10 +88,14 @@ export const HallOfFameView: React.FC = () => {
       const absentPenaltyPoints = isLeaderboardEntry
         ? Number(trainee.absentPenaltyPoints || 0)
         : getAbsentPenaltyPoints(user.id);
+      const absentDays = isLeaderboardEntry ? Number((trainee as TraineeHallOfFameEntry).absentDays || 0) : 0;
       const earnedPoints = userApprovedSubmissions.reduce((sum, s) => sum + s.points, 0);
       const totalPoints = isLeaderboardEntry
         ? trainee.totalPoints
         : Math.max(0, earnedPoints - latePenaltyPoints - absentPenaltyPoints);
+      const approvedPoints = isLeaderboardEntry
+        ? totalPoints + latePenaltyPoints + absentPenaltyPoints
+        : earnedPoints;
       const completedMissionsCount = isLeaderboardEntry
         ? trainee.completedMissionsCount
         : userApprovedSubmissions.length;
@@ -128,8 +141,10 @@ export const HallOfFameView: React.FC = () => {
       return {
         user,
         totalPoints,
+        approvedPoints,
         latePenaltyPoints,
         absentPenaltyPoints,
+        absentDays,
         completedMissionsCount,
         approvedSubmissions: userApprovedSubmissions,
         rank: 0,
@@ -165,42 +180,62 @@ export const HallOfFameView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        eyebrow="PAPAN PRESTASI"
-        title="Hall of Fame & Leaderboard"
-        description="Papan peringkat seluruh peserta pelatihan vokasi dengan perolehan poin misi tertinggi."
-      >
-        {currentUser.role === 'trainee' && myRanking && (
-          <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-2.5">
-            <div className="text-center">
-              <span className="text-[10px] text-white/70 block font-semibold uppercase tracking-wider">
-                Peringkat Anda
-              </span>
-              <span className="text-lg font-black text-amber-300 font-mono">
-                #{myRanking.rank}
-              </span>
+      {!embedded ? (
+        <PageHeader
+          eyebrow="PAPAN PRESTASI"
+          title="Hall of Fame & Leaderboard"
+          description="Papan peringkat seluruh peserta pelatihan vokasi dengan perolehan poin misi tertinggi."
+        >
+          {currentUser.role === 'trainee' && myRanking && (
+            <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-2.5">
+              <div className="text-center">
+                <span className="text-[10px] text-white/70 block font-semibold uppercase tracking-wider">Peringkat Anda</span>
+                <span className="text-lg font-black text-amber-300 font-mono">#{myRanking.rank}</span>
+              </div>
+              <div className="h-6 w-px bg-white/20" />
+              <div>
+                <span className="text-[10px] text-white/70 block font-semibold uppercase tracking-wider">Total Poin</span>
+                <span className="text-sm font-bold text-white font-mono">{myRanking.totalPoints} Pts</span>
+              </div>
+              <div className="h-6 w-px bg-white/20" />
+              <div>
+                <span className="text-[10px] text-white/70 block font-semibold uppercase tracking-wider">Tingkat</span>
+                <span className={`text-xs font-bold ${myRanking.badgeLevel.color}`}>{myRanking.badgeLevel.title}</span>
+              </div>
             </div>
-            <div className="h-6 w-px bg-white/20" />
-            <div>
-              <span className="text-[10px] text-white/70 block font-semibold uppercase tracking-wider">
-                Total Poin
-              </span>
-              <span className="text-sm font-bold text-white font-mono">
-                {myRanking.totalPoints} Pts
-              </span>
+          )}
+        </PageHeader>
+      ) : currentUser.role === 'trainee' && myRanking ? (
+        <div className="rounded-2xl border border-[#E4EAF0] bg-white p-4 shadow-sm">
+          <p className="text-[11px] font-bold tracking-[.08em] text-[#6F7F8D]">RINGKASAN POIN ANDA</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="rounded-xl bg-[#F8FAFB] p-3">
+              <p className="text-[11px] text-[#6F7F8D]">Peringkat</p>
+              <p className="text-lg font-black text-[#123B59]">#{myRanking.rank}</p>
             </div>
-            <div className="h-6 w-px bg-white/20" />
-            <div>
-              <span className="text-[10px] text-[#6F7F8D] block font-semibold uppercase tracking-wider">
-                Tingkat
-              </span>
-              <span className={`text-xs font-bold ${myRanking.badgeLevel.color}`}>
-                {myRanking.badgeLevel.title}
-              </span>
+            <div className="rounded-xl bg-[#F8FAFB] p-3">
+              <p className="text-[11px] text-[#6F7F8D]">Total Poin HOF</p>
+              <p className="text-lg font-black text-amber-600">{myRanking.totalPoints} Pts</p>
+            </div>
+            <div className="rounded-xl bg-[#F8FAFB] p-3">
+              <p className="text-[11px] text-[#6F7F8D]">Penalti Terlambat</p>
+              <p className="text-lg font-black text-[#B84469]">-{myRanking.latePenaltyPoints} Pts</p>
+            </div>
+            <div className="rounded-xl bg-[#F8FAFB] p-3">
+              <p className="text-[11px] text-[#6F7F8D]">Penalti Tidak Absen</p>
+              <p className="text-lg font-black text-[#B84469]">-{myRanking.absentPenaltyPoints} Pts</p>
+            </div>
+            <div className="rounded-xl bg-[#F8FAFB] p-3">
+              <p className="text-[11px] text-[#6F7F8D]">Misi Disetujui</p>
+              <p className="text-lg font-black text-[#28618F]">{myRanking.completedMissionsCount}</p>
             </div>
           </div>
-        )}
-      </PageHeader>
+          <div className="mt-3 space-y-1 text-xs text-[#6F7F8D]">
+            <p>Rumus poin Hall of Fame: <span className="font-semibold text-[#123B59]">Poin misi disetujui − penalti terlambat − penalti tidak absen</span>.</p>
+            <p><span className="font-semibold text-[#123B59]">Poin misi</span> didapat dari misi yang selesai dan disetujui sesuai poin misi. <span className="font-semibold text-[#123B59]">Penalti</span> dihitung dari keterlambatan check-in dan hari kerja tanpa absen (presensi otomatis/sistem).</p>
+          </div>
+        </div>
+      ) : null}
 
       {/* TOP 3 PODIUM HERO SECTION */}
       {rankings.length >= 3 && (
@@ -378,26 +413,65 @@ export const HallOfFameView: React.FC = () => {
 
                       {/* User Profile */}
                       <td className="py-3 px-4">
-                        <div className="flex items-center gap-2.5">
-                          <img
-                            src={ranking.user.avatar}
-                            alt={ranking.user.name}
-                            className="w-8 h-8 rounded-full object-cover border border-[#E4EAF0]"
-                          />
-                          <div>
-                            <div className="font-semibold text-[#123B59] flex items-center gap-1.5">
-                              <span>{ranking.user.name}</span>
-                              {isCurrent && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#123B59] text-white">
-                                  Anda
-                                </span>
-                              )}
+                        {isSupervisor ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const found = users.find(u => u.id === ranking.user.id);
+                              setSelectedTraineeProfile(
+                                found || {
+                                  id: ranking.user.id,
+                                  name: ranking.user.name,
+                                  nim: ranking.user.nim,
+                                  role: 'trainee',
+                                  kejuruanId: ranking.user.kejuruanId,
+                                  kejuruanName: ranking.user.kejuruanName,
+                                  avatar: ranking.user.avatar,
+                                  phone: '',
+                                  joinedDate: '',
+                                  status: 'active',
+                                }
+                              );
+                            }}
+                            className="flex items-center gap-2.5 text-left group cursor-pointer"
+                            title="Klik untuk melihat profil lengkap peserta"
+                          >
+                            <img
+                              src={ranking.user.avatar}
+                              alt={ranking.user.name}
+                              className="w-8 h-8 rounded-full object-cover border border-[#E4EAF0] group-hover:border-[#4C83B5] transition"
+                            />
+                            <div>
+                              <div className="font-semibold text-[#123B59] group-hover:text-[#28618F] group-hover:underline flex items-center gap-1.5">
+                                <span>{ranking.user.name}</span>
+                              </div>
+                              <div className="text-[11px] text-[#A9C7DE] font-mono">
+                                {ranking.user.nim} · <span className="text-[#4C83B5] font-sans font-semibold">Profil</span>
+                              </div>
                             </div>
-                            <div className="text-[11px] text-[#A9C7DE] font-mono">
-                              {ranking.user.nim}
+                          </button>
+                        ) : (
+                          <div className="flex items-center gap-2.5">
+                            <img
+                              src={ranking.user.avatar}
+                              alt={ranking.user.name}
+                              className="w-8 h-8 rounded-full object-cover border border-[#E4EAF0]"
+                            />
+                            <div>
+                              <div className="font-semibold text-[#123B59] flex items-center gap-1.5">
+                                <span>{ranking.user.name}</span>
+                                {isCurrent && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#123B59] text-white">
+                                    Anda
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#A9C7DE] font-mono">
+                                {ranking.user.nim}
+                              </div>
                             </div>
                           </div>
-                        </div>
+                        )}
                       </td>
 
                       {/* Kejuruan */}
@@ -471,42 +545,47 @@ export const HallOfFameView: React.FC = () => {
 
             <div className="p-5 space-y-4">
               {/* Profile Card */}
-              <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#EAF2F8] border border-[#A9C7DE]/40">
-                <div className="flex items-center gap-3">
-                  <img
-                    src={selectedTraineeDetail.user.avatar}
-                    alt={selectedTraineeDetail.user.name}
-                    className="w-10 h-10 rounded-full object-cover border border-[#E4EAF0]"
-                  />
-                  <div>
-                    <div className="font-bold text-xs text-[#123B59]">
-                      {selectedTraineeDetail.user.name}
+              <div className="p-3.5 rounded-xl bg-[#EAF2F8] border border-[#A9C7DE]/40 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={selectedTraineeDetail.user.avatar}
+                      alt={selectedTraineeDetail.user.name}
+                      className="w-10 h-10 rounded-full object-cover border border-[#E4EAF0]"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs text-[#123B59] truncate">{selectedTraineeDetail.user.name}</div>
+                      <div className="text-[11px] text-[#4C83B5] truncate">
+                        {selectedTraineeDetail.user.nim} &middot; {selectedTraineeDetail.user.kejuruanName}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-[#4C83B5]">
-                      {selectedTraineeDetail.user.nim} &middot;{' '}
-                      {selectedTraineeDetail.user.kejuruanName}
-                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="text-[10px] text-[#6F7F8D] block font-semibold uppercase">Peringkat #{selectedTraineeDetail.rank}</span>
+                    <span className="font-mono text-base font-black text-amber-600">{selectedTraineeDetail.totalPoints} Pts</span>
                   </div>
                 </div>
 
-                <div className="text-right">
-                  <span className="text-[10px] text-[#6F7F8D] block font-semibold uppercase">
-                    Peringkat #{selectedTraineeDetail.rank}
-                  </span>
-                  <span className="font-mono text-base font-black text-amber-600">
-                    {selectedTraineeDetail.totalPoints} Pts
-                  </span>
-                  {selectedTraineeDetail.latePenaltyPoints > 0 && (
-                    <span className="text-[10px] font-semibold text-[#C05621] block">
-                      &minus;{selectedTraineeDetail.latePenaltyPoints} poin karena telat check-in
-                    </span>
-                  )}
-                  {selectedTraineeDetail.absentPenaltyPoints > 0 && (
-                    <span className="text-[10px] font-semibold text-[#C05621] block">
-                      &minus;{selectedTraineeDetail.absentPenaltyPoints} poin karena tidak absen
-                    </span>
-                  )}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div className="rounded-lg bg-white/80 p-2 border border-white">
+                    <p className="text-[#6F7F8D]">Poin Misi</p>
+                    <p className="font-bold text-emerald-700">+{selectedTraineeDetail.approvedPoints}</p>
+                  </div>
+                  <div className="rounded-lg bg-white/80 p-2 border border-white">
+                    <p className="text-[#6F7F8D]">Telat Check-in</p>
+                    <p className="font-bold text-[#C05621]">-{selectedTraineeDetail.latePenaltyPoints}</p>
+                  </div>
+                  <div className="rounded-lg bg-white/80 p-2 border border-white">
+                    <p className="text-[#6F7F8D]">Tidak Absen</p>
+                    <p className="font-bold text-[#C05621]">-{selectedTraineeDetail.absentPenaltyPoints}</p>
+                    {selectedTraineeDetail.absentDays > 0 && <p className="text-[10px] text-[#6F7F8D]">{selectedTraineeDetail.absentDays} hari</p>}
+                  </div>
+                  <div className="rounded-lg bg-white/80 p-2 border border-white">
+                    <p className="text-[#6F7F8D]">Total HOF</p>
+                    <p className="font-bold text-[#123B59]">{selectedTraineeDetail.totalPoints}</p>
+                  </div>
                 </div>
+                <p className="text-[10px] text-[#6F7F8D]">Poin misi didapat saat misi selesai dan disetujui. Penalti keterlambatan berlaku pada check-in terlambat; penalti tidak absen berlaku pada hari kerja tanpa absen/izin sah. Total HOF = poin misi − penalti terlambat − penalti tidak absen.</p>
               </div>
 
               {/* Badge Level */}
@@ -521,7 +600,7 @@ export const HallOfFameView: React.FC = () => {
               {/* Completed Missions List */}
               <div>
                 <h4 className="font-semibold text-xs text-[#123B59] mb-2">
-                  Daftar Misi yang Diselesaikan ({selectedTraineeDetail.approvedSubmissions.length})
+                  Riwayat Poin Misi Disetujui ({selectedTraineeDetail.approvedSubmissions.length})
                 </h4>
 
                 {selectedTraineeDetail.approvedSubmissions.length === 0 ? (
@@ -576,6 +655,11 @@ export const HallOfFameView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <TraineeProfileModal
+        trainee={selectedTraineeProfile}
+        onClose={() => setSelectedTraineeProfile(null)}
+      />
     </div>
   );
 };
