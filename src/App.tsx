@@ -108,7 +108,6 @@ const MainLayout: React.FC = () => {
         return <ScheduleView />;
 
       case 'rekap':
-        if (currentUser.role === 'trainee') return <TraineeDashboard />;
         return <MonthlyRecapView />;
 
       case 'izin':

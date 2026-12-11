@@ -343,8 +343,8 @@ rewardsRouter.get('/certificates', async (req: AuthenticatedRequest, res: Respon
 });
 
 rewardsRouter.get('/certificates/next-number', async (req: AuthenticatedRequest, res: Response) => {
-  if (req.user?.role !== 'admin') {
-    return res.status(403).json({ success: false, message: 'Hanya admin yang dapat membaca nomor sertifikat.' });
+  if (req.user?.role !== 'admin' && req.user?.role !== 'mentor') {
+    return res.status(403).json({ success: false, message: 'Hanya mentor/admin yang dapat membaca nomor sertifikat.' });
   }
   const issuedDate = String(req.query.issuedDate || '').trim();
   const userId = String(req.query.userId || '').trim();
@@ -393,8 +393,8 @@ rewardsRouter.get('/certificates/:id/file', async (req: AuthenticatedRequest, re
 });
 
 rewardsRouter.post('/certificates', async (req: AuthenticatedRequest, res: Response) => {
-  if (req.user?.role !== 'admin') {
-    return res.status(403).json({ success: false, message: 'Hanya admin yang dapat menerbitkan sertifikat.' });
+  if (req.user?.role !== 'admin' && req.user?.role !== 'mentor') {
+    return res.status(403).json({ success: false, message: 'Hanya mentor/admin yang dapat menerbitkan sertifikat.' });
   }
   const traineeId = String(req.body?.traineeId || '').trim();
   const title = String(req.body?.title || '').trim();
@@ -499,8 +499,8 @@ rewardsRouter.post('/certificates', async (req: AuthenticatedRequest, res: Respo
 });
 
 rewardsRouter.delete('/certificates/:id', async (req: AuthenticatedRequest, res: Response) => {
-  if (req.user?.role !== 'admin') {
-    return res.status(403).json({ success: false, message: 'Hanya admin yang dapat menghapus sertifikat.' });
+  if (req.user?.role !== 'admin' && req.user?.role !== 'mentor') {
+    return res.status(403).json({ success: false, message: 'Hanya mentor/admin yang dapat menghapus sertifikat.' });
   }
   try {
     const [result]: any = await getPool().query(

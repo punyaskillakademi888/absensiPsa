@@ -37,7 +37,7 @@ const formatFileSize = (bytes: number) => {
 export const CertificatePortfolioView: React.FC = () => {
   const { currentUser, users } = useApp();
   const isTrainee = currentUser.role === 'trainee';
-  const canManage = currentUser.role === 'admin';
+  const canManage = currentUser.role === 'admin' || currentUser.role === 'mentor';
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -108,10 +108,6 @@ export const CertificatePortfolioView: React.FC = () => {
     event.preventDefault();
     setError('');
     setNotice('');
-    if (!canManage) {
-      setError('Hanya admin yang dapat menerbitkan sertifikat.');
-      return;
-    }
     if (!certForm.traineeId) {
       setError('Pilih penerima yang akan menerima sertifikat.');
       return;
@@ -154,7 +150,7 @@ export const CertificatePortfolioView: React.FC = () => {
           certificateNumber: certForm.certificateNumber.trim(),
           portfolioUrl: certForm.portfolioUrl.trim(),
           issuerName: currentUser.name,
-          issuerRole: 'Admin',
+          issuerRole: currentUser.role === 'admin' ? 'Admin' : 'Mentor',
         });
       }
       if (!fileToSend) {
@@ -192,10 +188,6 @@ export const CertificatePortfolioView: React.FC = () => {
   };
 
   const deleteCertificate = async (certificate: InternshipCertificate) => {
-    if (!canManage) {
-      setError('Hanya admin yang dapat menghapus sertifikat.');
-      return;
-    }
     if (!window.confirm(`Hapus sertifikat "${certificate.title}" milik ${certificate.traineeName}? Penerima tidak akan dapat mengunduhnya lagi.`)) return;
     setSaving(true);
     setError('');
@@ -247,10 +239,8 @@ export const CertificatePortfolioView: React.FC = () => {
         eyebrow="SERTIFIKAT & PORTOFOLIO"
         title="Sertifikat & Portofolio"
         description={isTrainee
-          ? 'Lihat dan unduh sertifikat magang Anda. Tautan portofolio yang diterbitkan juga tersedia di sini.'
-          : canManage
-            ? 'Terbitkan sertifikat magang, lampirkan catatan pencapaian, dan tambahkan tautan portofolio peserta secara terpisah dari katalog reward.'
-            : 'Lihat dan unduh sertifikat. Tautan portofolio yang telah diterbitkan juga tersedia di sini.'}
+          ? 'Lihat dan unduh sertifikat magang Anda. Tautan portofolio yang diterbitkan mentor/admin juga tersedia di sini.'
+          : 'Terbitkan sertifikat magang, lampirkan catatan pencapaian, dan tambahkan tautan portofolio peserta secara terpisah dari katalog reward.'}
       />
 
       {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">{error}</div>}
@@ -489,9 +479,7 @@ export const CertificatePortfolioView: React.FC = () => {
               <Award className="mx-auto mb-3 h-9 w-9 text-[#4C83B5]" />
               {isTrainee
                 ? 'Belum ada sertifikat atau portofolio yang diterbitkan untuk akun Anda.'
-                : canManage
-                  ? 'Belum ada sertifikat yang diterbitkan. Gunakan formulir di atas untuk mengirim sertifikat dan portofolio ke penerima.'
-                  : 'Belum ada sertifikat atau portofolio yang diterbitkan.'}
+                : 'Belum ada sertifikat yang diterbitkan. Gunakan formulir di atas untuk mengirim sertifikat dan portofolio ke penerima.'}
             </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

@@ -1302,6 +1302,13 @@ export const TraineeDashboard: React.FC = () => {
                   Riwayat terbaru
                 </h2>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('rekap')}
+                className="text-xs font-bold text-[#4C83B5] hover:underline cursor-pointer"
+              >
+                Lihat semua
+              </button>
             </div>
 
             <div className="mt-3 divide-y divide-[#E4EAF0]">

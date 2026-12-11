@@ -166,6 +166,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'hall-of-fame', label: 'Hall of Fame', icon: Trophy },
         { id: 'reward-store', label: 'Katalog Reward', icon: Gift },
         { id: 'sertifikat', label: 'Sertifikat & Portofolio', icon: Award },
+        { id: 'rekap', label: 'Rekap Kehadiran', icon: FileSpreadsheet },
         { id: 'izin', label: 'Pengajuan Izin', icon: FileText }
       ];
     }
